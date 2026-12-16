@@ -348,6 +348,46 @@ details[open] p { margin:10px 0; font-size:.94rem }
   body { background:white }
 }
   [hidden] {display:none !important}
+  
+/* Visitor globe — orthographic view. */
+#visitors { align-items:start }
+.vis-atlas { display:grid;grid-template-columns:minmax(225px, .92fr) 1.08fr;align-items:center;gap:clamp(28px,5vw,90px) }
+.vis-scene { width:min(100%,285px);position:relative;justify-self:center }
+.vis-scene canvas { width:100%;height:auto;aspect-ratio:1;display:block;touch-action:pan-y;cursor:grab;outline-offset:1px; border-radius:50% }
+.vis-scene canvas:active { cursor:grabbing }
+.vis-label { position:absolute;pointer-events:none;transform:translate(-50%,-100%);max-width:72%;background:var(--ink);color:#fff;padding:4px 10px;font-size:.85rem;line-height:1.45;border-radius:5px;box-shadow:0 1px 2px #16223725;white-space:normal;text-align:center }
+.vis-copy { min-width:0 }
+.vis-copy h3 { font-size:clamp(1.45rem,2.1vw,1.82rem);font-variant-numeric:lining-nums;line-height:1.28 }
+.vis-copy p,.vis-copy .vis-note { margin:9px 0 0; color:var(--muted);font-size:.91rem;line-height:1.52 }
+.vis-copy .vis-note { font-size:.88rem;margin-top:16px }
+.vis-list[hidden], #visitors[hidden], .vis-label[hidden] { display:none }
+.vis-list { list-style:none;padding:0;margin:16px 0 0;max-height:220px;overflow:auto;scrollbar-width:thin;scrollbar-color:#becada transparent }
+.vis-list li { border-bottom:1px solid var(--rule) }
+#visitors button { background:none;cursor:pointer;border:0;display:flex;align-items:center;text-align:left }
+.vis-list button { width:100%;min-height:44px;color:var(--ink);font-size:.96rem;line-height:1.35;padding:9px 6px 9px 2px;gap:10px }
+.vis-list button:before { content:"";width:7px;height:7px;flex:none;background:var(--red);border-radius:50% }
+.vis-list button:hover, .vis-list button[aria-pressed=true] { color:var(--link) }
+.vis-list button[aria-pressed=true]:before { outline:1px solid var(--red);outline-offset:2px }
+.vis-list button:focus-visible { outline-offset:-2px }
+.vis-list span { margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted) }
+.vis-tools { display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;margin-top:12px }
+.vis-tools button { padding:4px 0;min-height:36px;color:var(--link);gap:7px;font-size:.88rem }
+.vis-tools button:hover { text-decoration:underline;text-underline-offset:3px }
+.vis-tools svg { width:15px;height:15px;flex:none }
+.vis-tools .play-icon { display:none }
+.vis-tools [data-still] .play-icon { display:block }
+.vis-tools [data-still] .pause-icon { display:none }
+
+@media(max-width:900px) {
+  .vis-atlas { gap:24px }
+}
+@media(max-width:620px) {
+  .vis-atlas { grid-template-columns:1fr;gap:16px }
+  .vis-scene { width:min(78%,258px) }
+  .vis-copy { width:100%;max-width:430px;margin:auto }
+  .vis-tools button { min-height:44px }
+}
+@media print { #visitors { display:none } }
   </style>
 </head>
 <body id="top">
@@ -471,6 +511,31 @@ details[open] p { margin:10px 0; font-size:.94rem }
       <li><time datetime="2025">2025</time><div><h3>SUSTech HPC Contest</h3>
         <p>Second prize</p></div></li>
     </ul>
+  </section>
+  <section class="block entry" id="visitors" aria-labelledby="vis-title" hidden>
+    <h2 id="vis-title">Visitors</h2>
+    <div class="vis-atlas">
+      <div class="vis-scene">
+        <canvas id="vis-earth" width="560" height="560" tabindex="0" role="img" aria-describedby="vis-guide"></canvas>
+        <span class="vis-label" aria-hidden="true" hidden></span>
+      </div>
+      <div class="vis-copy">
+        <h3 id="vis-total" aria-live="polite"></h3>
+        <p id="vis-summary"></p>
+        <ul class="vis-list" hidden></ul>
+        <p class="vis-note" id="vis-guide"></p>
+        <div class="vis-tools">
+          <button type="button" id="vis-motion">
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path class="pause-icon" d="M3 2h3v12H3zm7 0h3v12h-3z"/><path class="play-icon" d="M3 1l11 7-11 7z"/></svg>
+            <span></span>
+          </button>
+          <button type="button" id="vis-center">
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2v4h4M2 6a6 6 0 1 1 .6 5"/></svg>
+            <span></span>
+          </button>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
 <footer class="wrap bottom">
@@ -712,6 +777,285 @@ window.addEventListener('scroll', showCurrentSection, {passive:true});
 window.addEventListener('resize', showCurrentSection);
 window.addEventListener('hashchange', showCurrentSection);
 showCurrentSection();
+</script>
+<script>
+// Visitor globe. Based on Natural Earth land (110m, public domain) and
+// Google Public Data country coordinates (rounded, with island additions).
+// https://developers.google.com/public-data/docs/canonical/countries_csv
+// https://creativecommons.org/licenses/by/4.0/
+(()=>{
+  const block = document.getElementById('visitors');
+  const one = s => block.querySelector(s);
+  const earth = one('canvas'), g = earth.getContext('2d');
+  if (!g) return;
+  const endpoint = "https://haolin-shao-visitor-counts.clever-eel-8300.chatgpt.site/v1/visits";
+  const labels = document.documentElement.lang.startsWith('zh');
+  const say = (en,cn) => labels ? cn : en;
+  const list = one('.vis-list'), title = one('#vis-total'), message = one('#vis-summary');
+  const motion = one('#vis-motion'), reset = one('#vis-center'), tip = one('.vis-label');
+  const guide = one('#vis-guide'), format = new Intl.NumberFormat(labels?'zh':'en');
+  const regions = typeof Intl.DisplayNames === 'function' ?
+    new Intl.DisplayNames([labels?'zh-Hans':'en'],{type:'region'}) : null;
+  const centers = {"AD":[42.55,1.6],"AE":[23.42,53.85],"AF":[33.94,67.71],"AG":[17.06,-61.8],"AI":[18.22,-63.07],"AL":[41.15,20.17],"AM":[40.07,45.04],"AO":[-11.2,17.87],"AQ":[-75.25,-0.07],"AR":[-38.42,-63.62],"AS":[-14.27,-170.13],"AT":[47.52,14.55],"AU":[-25.27,133.78],"AW":[12.52,-69.97],"AZ":[40.14,47.58],"BA":[43.92,17.68],"BB":[13.19,-59.54],"BD":[23.68,90.36],"BE":[50.5,4.47],"BF":[12.24,-1.56],"BG":[42.73,25.49],"BH":[25.93,50.64],"BI":[-3.37,29.92],"BJ":[9.31,2.32],"BM":[32.32,-64.76],"BN":[4.54,114.73],"BO":[-16.29,-63.59],"BR":[-14.24,-51.93],"BS":[25.03,-77.4],"BT":[27.51,90.43],"BV":[-54.42,3.41],"BW":[-22.33,24.68],"BY":[53.71,27.95],"BZ":[17.19,-88.5],"CA":[56.13,-106.35],"CC":[-12.16,96.87],"CD":[-4.04,21.76],"CF":[6.61,20.94],"CG":[-0.23,15.83],"CH":[46.82,8.23],"CI":[7.54,-5.55],"CK":[-21.24,-159.78],"CL":[-35.68,-71.54],"CM":[7.37,12.35],"CN":[35.86,104.2],"CO":[4.57,-74.3],"CR":[9.75,-83.75],"CU":[21.52,-77.78],"CV":[16.0,-24.01],"CX":[-10.45,105.69],"CY":[35.13,33.43],"CZ":[49.82,15.47],"DE":[51.17,10.45],"DJ":[11.83,42.59],"DK":[56.26,9.5],"DM":[15.41,-61.37],"DO":[18.74,-70.16],"DZ":[28.03,1.66],"EC":[-1.83,-78.18],"EE":[58.6,25.01],"EG":[26.82,30.8],"EH":[24.22,-12.89],"ER":[15.18,39.78],"ES":[40.46,-3.75],"ET":[9.14,40.49],"FI":[61.92,25.75],"FJ":[-16.58,179.41],"FK":[-51.8,-59.52],"FM":[7.43,150.55],"FO":[61.89,-6.91],"FR":[46.23,2.21],"GA":[-0.8,11.61],"GB":[55.38,-3.44],"GD":[12.26,-61.6],"GE":[42.32,43.36],"GF":[3.93,-53.13],"GG":[49.47,-2.59],"GH":[7.95,-1.02],"GI":[36.14,-5.35],"GL":[71.71,-42.6],"GM":[13.44,-15.31],"GN":[9.95,-9.7],"GP":[17.0,-62.07],"GQ":[1.65,10.27],"GR":[39.07,21.82],"GS":[-54.43,-36.59],"GT":[15.78,-90.23],"GU":[13.44,144.79],"GW":[11.8,-15.18],"GY":[4.86,-58.93],"GZ":[31.35,34.31],"HK":[22.4,114.11],"HM":[-53.08,73.5],"HN":[15.2,-86.24],"HR":[45.1,15.2],"HT":[18.97,-72.29],"HU":[47.16,19.5],"ID":[-0.79,113.92],"IE":[53.41,-8.24],"IL":[31.05,34.85],"IM":[54.24,-4.55],"IN":[20.59,78.96],"IO":[-6.34,71.88],"IQ":[33.22,43.68],"IR":[32.43,53.69],"IS":[64.96,-19.02],"IT":[41.87,12.57],"JE":[49.21,-2.13],"JM":[18.11,-77.3],"JO":[30.59,36.24],"JP":[36.2,138.25],"KE":[-0.02,37.91],"KG":[41.2,74.77],"KH":[12.57,104.99],"KI":[-3.37,-168.73],"KM":[-11.88,43.87],"KN":[17.36,-62.78],"KP":[40.34,127.51],"KR":[35.91,127.77],"KW":[29.31,47.48],"KY":[19.51,-80.57],"KZ":[48.02,66.92],"LA":[19.86,102.5],"LB":[33.85,35.86],"LC":[13.91,-60.98],"LI":[47.17,9.56],"LK":[7.87,80.77],"LR":[6.43,-9.43],"LS":[-29.61,28.23],"LT":[55.17,23.88],"LU":[49.82,6.13],"LV":[56.88,24.6],"LY":[26.34,17.23],"MA":[31.79,-7.09],"MC":[43.75,7.41],"MD":[47.41,28.37],"ME":[42.71,19.37],"MG":[-18.77,46.87],"MH":[7.13,171.18],"MK":[41.61,21.75],"ML":[17.57,-4.0],"MM":[21.91,95.96],"MN":[46.86,103.85],"MO":[22.2,113.54],"MP":[17.33,145.38],"MQ":[14.64,-61.02],"MR":[21.01,-10.94],"MS":[16.74,-62.19],"MT":[35.94,14.38],"MU":[-20.35,57.55],"MV":[3.2,73.22],"MW":[-13.25,34.3],"MX":[23.63,-102.55],"MY":[4.21,101.98],"MZ":[-18.67,35.53],"NA":[-22.96,18.49],"NC":[-20.9,165.62],"NE":[17.61,8.08],"NF":[-29.04,167.95],"NG":[9.08,8.68],"NI":[12.87,-85.21],"NL":[52.13,5.29],"NO":[60.47,8.47],"NP":[28.39,84.12],"NR":[-0.52,166.93],"NU":[-19.05,-169.87],"NZ":[-40.9,174.89],"OM":[21.51,55.92],"PA":[8.54,-80.78],"PE":[-9.19,-75.02],"PF":[-17.68,-149.41],"PG":[-6.31,143.96],"PH":[12.88,121.77],"PK":[30.38,69.35],"PL":[51.92,19.15],"PM":[46.94,-56.27],"PN":[-24.7,-127.44],"PR":[18.22,-66.59],"PS":[31.95,35.23],"PT":[39.4,-8.22],"PW":[7.51,134.58],"PY":[-23.44,-58.44],"QA":[25.35,51.18],"RE":[-21.12,55.54],"RO":[45.94,24.97],"RS":[44.02,21.01],"RU":[61.52,105.32],"RW":[-1.94,29.87],"SA":[23.89,45.08],"SB":[-9.65,160.16],"SC":[-4.68,55.49],"SD":[12.86,30.22],"SE":[60.13,18.64],"SG":[1.35,103.82],"SH":[-24.14,-10.03],"SI":[46.15,15.0],"SJ":[77.55,23.67],"SK":[48.67,19.7],"SL":[8.46,-11.78],"SM":[43.94,12.46],"SN":[14.5,-14.45],"SO":[5.15,46.2],"SR":[3.92,-56.03],"ST":[0.19,6.61],"SV":[13.79,-88.9],"SY":[34.8,39.0],"SZ":[-26.52,31.47],"TC":[21.69,-71.8],"TD":[15.45,18.73],"TF":[-49.28,69.35],"TG":[8.62,0.82],"TH":[15.87,100.99],"TJ":[38.86,71.28],"TK":[-8.97,-171.86],"TL":[-8.87,125.73],"TM":[38.97,59.56],"TN":[33.89,9.54],"TO":[-21.18,-175.2],"TR":[38.96,35.24],"TT":[10.69,-61.22],"TV":[-7.11,177.65],"TW":[23.7,120.96],"TZ":[-6.37,34.89],"UA":[48.38,31.17],"UG":[1.37,32.29],"US":[37.09,-95.71],"UY":[-32.52,-55.77],"UZ":[41.38,64.59],"VA":[41.9,12.45],"VC":[12.98,-61.29],"VE":[6.42,-66.59],"VG":[18.42,-64.64],"VI":[18.34,-64.9],"VN":[14.06,108.28],"VU":[-15.38,166.96],"WF":[-13.77,-177.16],"WS":[-13.76,-172.1],"XK":[42.6,20.9],"YE":[15.55,48.52],"YT":[-12.83,45.17],"ZA":[-30.56,22.94],"ZM":[-13.13,27.85],"ZW":[-19.02,29.15],"AX":[60.18,19.94],"BL":[17.9,-62.84],"BQ":[12.17,-68.29],"CW":[12.17,-68.98],"MF":[18.07,-63.07],"SS":[7.3,30.35],"SX":[18.04,-63.06],"UM":[19.28,166.65]};
+  const rad = Math.PI / 180, tau = 2*Math.PI;
+  const clamp = (x,a,b) => Math.min(Math.max(x,a),b);
+  const wrap = a => a - tau * Math.floor((a+Math.PI)/tau);
+  const unit = (lat,lon) => [Math.cos(lat)*Math.sin(lon),Math.sin(lat),Math.cos(lat)*Math.cos(lon)];
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let visible=false, running=false, pointer=null, target=null, chosen=null, hover=null, last=0, frame=0;
+  let lon=96*rad, lat=21*rad, pins=[], projected=[], land=null, mesh=null;
+  const cx=150, r=142;
+  const screen = (x,y,z) => [cx+r*x,cx-r*y,z];
+  function prepare() {
+    if (land) return;
+    const bits = atob("AAAAAAAAAAAAIAMAALAPAACA+hAgAADcDwEMAED0DwAAAAAU+QMAQQAAsIcfAAQPAwAIAT8AEHgAAIDf4Q8AyP4DIAC6Hn4AAPj/HoAHXh9/AAbw//8B/P84wQ/Ah+r//3/8/3/PDwB/fv///7///x/HBwB//////1/+/38cHg648/////8P/P9/YTgQ4P7///////D//wcABgC8///////3wf//HxgwAMD7/////38c6PH/DxwAAMDH//////8ZAAz+/8EPAADR/P////8PBAAE/P+DDwAAwvH/////P3AAEID///EHAABh/P////8/YAAAAP7/7z8AAAr4//////8DBgAAQP//9z8AAI////////8fGAAAAPz/v/8AAND+////////BwIAAAD8//9/AADA/////////y8AAAAA8P//PwQAAPD/////////BQAAAADw//9fHAAA+P////////8PAAAAAAD///+OAQAA//////////8LAAAAAAD///8/AAAA/P/l8f////8PAAAAAAD4//+/AAAAwN8fnv//////CAAAAAAA/P//DwAAAPgxH3j+/////2IAAAAAAPD//38AAADAj+YZx/////8PAgAAAAAA+P//HwAAAIAP+Pyf/////z8AAAAAAADg//9/AAAAAD4A8v/8////DwEBAAAAAADw//8fAAAAAB4Q+n/8////H4MAAAAAAADw//8fAAAAAAgfQP///////xkGAAAAAAAA/P//BwAAAAD2B4T+/////3/IAwAAAAAAAPz//wEAAAAA/gMA/v//////QAAAAAAAAADA//8HAAAAAPD/AOD//////z8YAAAAAAAAAOj//wAAAAAA/v88+f//////HwQAAAAAAAAAoP/PAQAAAAD4////3///////AAAAAAAAAAAA/A8QAAAAAMD/////+f////8fAAAAAAAAAACA/QMIAAAAAPD////88/////8fAAAAAAAAAAAA+AMYAAAAAOD////7D/////8/AAAAAAAAAAAAoD8AAAAAAAD+//9//gH4////FwAAAAAAAAAAAOAHAAAAAADg////n/8H/v///wQAAAAAAAAAAADABzgAAAAAwP///z//H/j//n8AAAAAAAAAAAAAgA8GAQAAAID//////T/g//hfAAAAAAAAAAAAAAD4MDAAAAAA+P///x//A/AP/gkAAAAAAAAAAAAAAD4HYAAAAAD+////x/8A/AF/AgAAAAAAAAAAAAAA/AcAAAAAAP7///+f/wD4Af4BBAAAAAAAAAAAAADgBwAAAAAA/P///z9+AOAB9AcIAAAAAAAAAAAAAADwAwAAAADg//////cBAB4A/4AAAAAAAAAAAAAAAAAeAAAAAAD+/////wYA4AHgDyAAAAAAAAAAAAAAAAAGAAAAAID/////fwAAcADIAwAAAAAAAAAAAAAAAICBBwAAAID/////PwcAOADEAQQAAAAAAAAAAAAAAACC/wEAAAD//////w8A4AAAAQAAAAAAAAAAAAAAAADc/wMAAAD+/////w8AAAEQAGAAAAAAAAAAAAAAAAAA/x8AAADw/////z8AAASAAAABAAAAAAAAAAAAAAAA/P8DAACAf/z//38AAAAADDAAAAAAAAAAAAAAAAAAwP9/AAAAEMD///8DAAAAzIADAAAAAAAAAAAAAAAAAP//AwAAAAD4//8fAAAAgAYOAAAAAAAAAAAAAAAAAPD/fwAAAAAA////AAAAALDgAQAAAAAAAAAAAAAAAMD//wcAAAAA+P//AwAAAACH3wkAAAAAAAAAAAAAAAD4//8AAAAAgP//PwAAAABg+AUIAAAAAAAAAAAAAADA//9/AAAAAPj//wEAAAAAjk/ABAAAAAAAAAAAAAAA+P//fwAAAAD//w8AAAAAwOEM+wMAAAAAAAAAAAAA4P///wcAAADw/38AAAAAAAxgAD8IAAAAAAAAAAAAAP7///8AAAAA//8DAAAAAEAAAOQ3AQAAAAAAAAAAAPD///8DAAAA/P8PAAAAAAAeAIAfAAAAAAAAAAAAAID///8PAAAA4P8/AAAAAACAEQBNAAAAAAAAAAAAAAD///8PAAAA4P9/AAAAAAAAkACAgQAAAAAAAAAAAAD+//8fAAAAwP//AAAAAAAAAAAAAAAAAAAAAAAAAAD+//8HAAAA4P9/AAAAAAAAADwCAAAAAAAAAAAAAAD///8AAAAA/P8PBAAAAAAAgIcAAAAAAAAAAAAAAPD//w8AAADA//9gAAAAAAAAexgAAAAAAAAAAAAAAP7//wAAAAD+/4cDAAAAAAD85wAAAAAAAAAAAAAA8P//AQAAAPz/hwMAAAAAAP7vAQAAAAAAAAAAAADA//8BAAAA+P+DAwAAAAAA/v8BAAAAAAAAAAAAAPD/fwAAAAD/P3AAAAAAAOD/PwAAAAAAAAAAAAAA/v8HAAAA4P8HBwAAAADA//8HAAAAAAAAAAAAAPz/DwAAAID/Dw4AAAAA4P//DwAAAAAAAAAAAAD4/wcAAAAA/x8MAAAAAOD//w8AAAAAAAAAAAAA/n8AAAAA4P+BAQAAAAD8//8DAAAAAAAAAAAAwP8HAAAAAPwfAAAAAADA//8/AAAAAAAAAAAAgP8fAAAAAPgfAAAAAADA//8/AAAAAAAAAAAAgP8PAAAAAPgPAAAAAADg//8fAAAAAAAAAAAA+P8AAAAAgH8AAAAAAAD+/38AAAAAAAAAAADA/wMAAAAA/AAAAAAAAPz//wAAAAAAAAAAAOB/AAAAAAAfAAAAAACAD/wPAAAAAAAAAAAA/gYAAAAAMAAAAAAAAAzgPwAAAAAAAAAAAP4DAAAAAAAAAAAAAAAAwA8AAgAAAAAAAAD/AAAAAAAAAAAAAAAAAPgBAAAAAAAAAAD8AwAAAAAAAAAAAAAAAPAAwAAAAAAAAAB+AAAAAAAAAAAAAAAAAAAAGAAAAAAAAOAHAAAAAAAAAAAAAAAAAAAgAAAAAAAAwAMAAAAAAAAAAAAAAAAgAAQAAAAAAAB4AAAAAAAAAAAAAAAAgAAIAAAAAAAA+AAAAAAAAAAAAAAAAAAAAwAAAAAAAAcAAAAAAAAAAAAAAAAADAAAAAAAADwAAAAAAAAAAAAAAAAAAAAAAAAAgAcAAAAAAAAAAAAAAAAAAAAAAAAAHgAAAAAAAAABAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAACAIwAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAASBBAAAAAAABAADAgf9/AAAAAAgAAMCf//8DAAAABgBo/vn/fwAAAAyA/////38AAAAB+P////8AAP8A/v///wfg/wP8////A/4f8P///wP/H/z//3/wP/r//x/4V///P/zn///h////+v///f////8/");
+    land=[]; mesh=[];
+    let k=0;
+    for(let j=0;j<140;j++){
+      const a=Math.PI/2-(j+.5)*Math.PI/140;
+      const n=Math.max(1,Math.round(244*Math.cos(a)));
+      for(let i=0;i<n;i++,k++){
+        if(bits.charCodeAt(k>>3) & (1<<(k&7))){
+          land.push(unit(a,(i+.25+.5*(j%2))/n*tau-Math.PI));
+        }
+      }
+    }
+    for(let i=-180;i<180;i+=30){
+      const meridian=[];
+      for(let j=-90;j<=90;j+=2) meridian.push(unit(j*rad,i*rad));
+      mesh.push(meridian);
+    }
+    for(let j=-60;j<=60;j+=30){
+      const parallel=[];
+      for(let i=-180;i<=180;i+=2) parallel.push(unit(j*rad,i*rad));
+      mesh.push(parallel);
+    }
+    const size = Math.ceil(300*clamp(devicePixelRatio||1,1.5,3));
+    earth.width=size;earth.height=size;
+    g.setTransform(size/300,0,0,size/300,0,0);
+  }
+  function draw(){
+    if(!visible) return;
+    prepare();
+    const A=Math.cos(lon),B=Math.sin(lon),C=Math.cos(lat),D=Math.sin(lat);
+    const project=([x,y,z])=>screen(x*A-z*B,y*C-(z*A+x*B)*D,y*D+(z*A+x*B)*C);
+    g.clearRect(0,0,300,300);
+    g.save();
+    const water=g.createRadialGradient(93,61,9,138,137,170);
+    water.addColorStop(0,'#fff');water.addColorStop(.65,'#eff5fd');water.addColorStop(1,'#d8e5f7');
+    g.fillStyle=water;
+    g.beginPath();g.arc(cx,cx,r,0,tau);g.fill();g.clip();
+    g.lineWidth=.52;g.strokeStyle='#aec5e0';g.beginPath();
+    for(const line of mesh) {
+      let pen=false;
+      for(const v of line){
+        const [x,y,z]=project(v);
+        if(z<0){pen=false;continue}
+        if(pen)g.lineTo(x,y);else g.moveTo(x,y);
+        pen=true;
+      }
+    }
+    g.stroke();
+    g.fillStyle='#2454a5';
+    g.beginPath();
+    for(let i=0;i<land.length;i++){
+      const v=land[i],d=v[2]*A+v[0]*B,z=v[1]*D+d*C;
+      if(z<=0) continue;
+      const x=cx+r*(v[0]*A-v[2]*B),y=cx-r*(v[1]*C-d*D);
+      const radius=.32+.85*Math.sqrt(z);
+      g.moveTo(x+radius,y);g.arc(x,y,radius,0,tau);
+    }
+    g.fill();g.restore();
+    g.beginPath();g.arc(cx,cx,r,0,tau);g.strokeStyle='#91add4';g.lineWidth=.8;g.stroke();
+    projected=[];
+    tip.hidden=true;
+    const active=hover||chosen;
+    for(const p of pins){
+      const [x,y,z]=project(p.xyz);
+      if(z<.02)continue;
+      projected.push({x,y,p});
+    }
+    projected.sort((a,b)=> Number(a.p===active)-Number(b.p===active)||a.p.n-b.p.n);
+    for(const {x,y,p} of projected){
+      const high=p===active;
+      const radius=4+Math.min(2,Math.log2(p.n+1)*.32)+(high?1:0);
+      g.beginPath();g.arc(x,y,radius+3.8,0,tau);g.fillStyle='rgba(210,55,28,.19)';g.fill();
+      g.beginPath();g.arc(x,y,radius,0,tau);g.fillStyle='#d83f29';g.fill();
+      g.lineWidth=1.55;g.strokeStyle='#fff';g.stroke();
+      if(high){
+        tip.textContent=p.label+(p.n?' · '+format.format(p.n):'');
+        tip.style.left=clamp(x/3,21,79)+'%';
+        tip.style.top=(y<45?y+46:y-11)/3+'%';tip.hidden=false;
+      }
+    }
+  }
+  function animate(now){
+    frame=0;
+    if(!visible||document.hidden)return;
+    const dt=Math.min(64,now-last);
+    if(dt>=32||target){
+      if(target){
+        const dx=wrap(target.lon-lon),dy=target.lat-lat;
+        if(Math.abs(dx)+Math.abs(dy)<.004||reduced.matches){
+          lon=target.lon;lat=target.lat;target=null;
+        }else{
+          const s=1-Math.exp(-dt/125);lon=wrap(lon+dx*s);lat+=dy*s;
+        }
+      }else if(running&&!hover) lon=wrap(lon+dt*.000096);
+      last=now;draw();
+    }
+    wake();
+  }
+  function wake(){
+    if(!frame&&visible&&!document.hidden&&(target||(running&&!hover))) frame=requestAnimationFrame(animate);
+  }
+  function spin(value){
+    running=value;
+    motion.toggleAttribute('data-still',!value);
+    motion.querySelector('span').textContent=value?say('Pause','暂停自转'):say('Rotate','自动旋转');
+    if(value)wake();
+  }
+  function choose(pin){
+    chosen=pin;hover=null;
+    for(const p of pins) if(p.btn) p.btn.setAttribute('aria-pressed',String(p===pin));
+  }
+  function aim(pin){
+    spin(false);choose(pin);
+    const view=pin||pins[0];
+    target=view ? {lon:view.lon,lat:view.lat} : {lon:96*rad,lat:21*rad};
+    wake();draw();
+  }
+  function move(x,y){
+    target=null;spin(false);choose(null);
+    lon=wrap(lon-x);lat=clamp(lat+y,-Math.PI/2,Math.PI/2);draw();
+  }
+  function hit(e){
+    const b=earth.getBoundingClientRect(), x=(e.clientX-b.left)*300/b.width, y=(e.clientY-b.top)*300/b.height;
+    let dist=12,best=null;
+    for(const a of projected){
+      const s=Math.hypot(a.x-x,a.y-y);
+      if(s<=dist){dist=s;best=a.p}
+    }
+    return best;
+  }
+  earth.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button!==0)return;
+    earth.setPointerCapture(e.pointerId);
+    pointer={id:e.pointerId,x:e.clientX,y:e.clientY,drag:false};spin(false);target=null;hover=null;
+  });
+  earth.addEventListener('pointermove',e=>{
+    if(!pointer){
+      if(e.pointerType==='touch')return;
+      const pin=hit(e);
+      if(hover!==pin){hover=pin;earth.style.cursor=pin?'pointer':'';draw();wake()}
+    }else if(pointer.id===e.pointerId){
+      const x=e.clientX-pointer.x,y=e.clientY-pointer.y;
+      if(!pointer.drag&&Math.abs(x)+Math.abs(y)<4)return;
+      const factor=2.6/earth.getBoundingClientRect().width;
+      pointer.drag=true;pointer.x=e.clientX;pointer.y=e.clientY;
+      move(x*factor,y*factor);
+    }
+  });
+  earth.addEventListener('pointerup',e=>{
+    if(pointer&&pointer.id===e.pointerId){
+      if(!pointer.drag){const p=hit(e);if(p)aim(p);else{choose(null);draw()}}
+      pointer=null;
+    }
+  });
+  earth.addEventListener('lostpointercapture',()=>{pointer=null});
+  earth.addEventListener('pointerleave',()=>{hover=null;earth.style.cursor='';draw();wake()});
+  earth.addEventListener('keydown',e=>{
+    const s=15*rad;
+    const directions={ArrowRight:[-s,0],ArrowLeft:[s,0],ArrowUp:[0,s],ArrowDown:[0,-s]};
+    if(directions[e.key]){e.preventDefault();move(...directions[e.key])}
+    if(e.key==='Home'){e.preventDefault();aim(null)}
+    if(e.key===' '){e.preventDefault();motion.click()}
+  });
+  motion.addEventListener('click',()=>{target=null;choose(null);spin(!running);draw()});
+  reset.addEventListener('click',()=>aim(null));
+  document.addEventListener('visibilitychange',wake);
+  if(reduced.addEventListener)reduced.addEventListener('change',()=>spin(!reduced.matches));
+  const makePin=(label,n,a,b)=>({label,n,lat:a*rad,lon:b*rad,xyz:unit(a*rad,b*rad)});
+  function present(data){
+    const rows=Object.entries(data).filter(([k,v])=>Object.prototype.hasOwnProperty.call(centers,k)&&Number.isSafeInteger(v)&&v>0);
+    rows.sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+    const total=rows.reduce((n,item)=>n+item[1],0);
+    chosen=null;hover=null;
+    pins=rows.map(([k,n])=>({...makePin(regions?regions.of(k):k,n,...centers[k]), code:k}));
+    list.replaceChildren();list.hidden=!pins.length;
+    for(const pin of pins){
+      const li=document.createElement('li'),btn=document.createElement('button'),count=document.createElement('span');
+      pin.btn=btn;btn.type='button';btn.setAttribute('aria-pressed','false');
+      btn.title=say('Locate on the globe','在地球上定位');
+      count.textContent=format.format(pin.n);
+      btn.append(pin.label,count);li.append(btn);list.append(li);
+      btn.addEventListener('click',()=>aim(pin));
+    }
+    title.textContent=say(format.format(total)+(total===1?' visit':' visits'),format.format(total)+' 次访问');
+    message.textContent=pins.length?say('From '+pins.length+(pins.length===1?' country or region':' countries and regions'),'来自 '+pins.length+(pins.length===1?' 个国家或地区':' 个国家和地区')):
+      say('The first mapped visit will appear here.','首次记录到访问来源后，会在这里显示。');
+    if(pins.length&&running){lon=pins[0].lon-.12;lat=pins[0].lat}
+    else if(pins.length&&!pointer&&reduced.matches){lon=pins[0].lon;lat=pins[0].lat}
+    draw();
+  }
+  one('h2').textContent=say('Visitors','访客分布');
+  earth.setAttribute('aria-label',say('Globe of visits. Use the arrow keys to rotate.','访问来源地球，可用方向键旋转。'));
+  guide.textContent=say('Drag to rotate or select a region to find it on the globe. Each dot represents a country or region.','拖动地球可旋转，点选列表可定位。红点按国家或地区汇总。');
+  reset.querySelector('span').textContent=say('Recenter','回到中心');
+  title.textContent=say('Visitor map','访问来源');
+  message.textContent=say('Loading visits…','正在读取访问记录…');
+  block.hidden=false;
+  spin(!reduced.matches);
+  if('IntersectionObserver' in window){
+    const watcher=new IntersectionObserver(([e])=>{visible=e.isIntersecting;if(visible){draw();wake()}});
+    watcher.observe(earth);
+  }else{visible=true;draw();wake()}
+  // A page viewed in a browser tab counts at most once in 30 minutes.
+  // Keep only the last counted time in this tab, never a visitor identifier.
+  const key='visit:last:v1';
+  function countable(){
+    if(location.origin!=='https://manfredshao.github.io'||navigator.webdriver||
+       navigator.globalPrivacyControl||navigator.doNotTrack==='1'||window.doNotTrack==='1') return false;
+    try {
+      const age=Date.now()-Number(sessionStorage.getItem(key));
+      return !(age>=0 && age<1800000);
+    } catch { return false }
+  }
+  async function requestCounts(method) {
+    const abort=new AbortController();
+    const timer=setTimeout(()=>abort.abort(),6500);
+    try {
+      const res=await fetch(endpoint,{method,signal:abort.signal,mode:'cors',
+        credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+      if(!res.ok) throw Error('Counter unavailable');
+      const data=await res.json();
+      if(!data || !data.counts || typeof data.counts!=='object' || Array.isArray(data.counts)) throw Error('Invalid response');
+      return data;
+    } finally { clearTimeout(timer) }
+  }
+  async function loadTotals() {
+    if(document.hidden||document.prerendering) return;
+    document.removeEventListener('visibilitychange',loadTotals);
+    document.removeEventListener('prerenderingchange',loadTotals);
+    const save=countable();
+    try {
+      const data=save ? await requestCounts('POST').catch(()=>requestCounts('GET')) : await requestCounts('GET');
+      if(save && data.counted===true){
+        try{ sessionStorage.setItem(key,String(Date.now())) }catch{}
+      }
+      present(data.counts);
+      if(!pins.length) guide.textContent=say('Drag to rotate the globe.','拖动地球可旋转。');
+    } catch {
+      title.textContent=say('Visitor map','访问来源');
+      message.textContent=say('Visit totals are temporarily unavailable.','暂时无法获取访问统计。');
+      guide.textContent=say('Drag to rotate the globe.','拖动地球可旋转。');
+    }
+  }
+  document.addEventListener('visibilitychange',loadTotals);
+  document.addEventListener('prerenderingchange',loadTotals);
+  loadTotals();
+
+})();
 </script>
 </body>
 </html>
